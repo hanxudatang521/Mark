@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>实体词评测打标后台</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <h1>实体词评测打标后台</h1>
+        <p class="subtitle">面向算法标红实体词的人工质检与结果导出</p>
+      </div>
+      <div class="top-actions">
+        <button id="exportCsvBtn" class="button secondary" type="button" disabled>导出 CSV</button>
+        <button id="exportJsonBtn" class="button primary" type="button" disabled>导出 JSON</button>
+      </div>
+    </header>
+
+    <main class="page">
+      <section class="import-panel">
+        <label class="file-picker">
+          <input id="fileInput" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+          <span>上传 Excel</span>
+        </label>
+        <div class="file-meta">
+          <strong id="fileName">未上传文件</strong>
+          <span id="fileHint">支持读取单元格内红色富文本作为算法标注实体词</span>
+        </div>
+        <div class="stat-grid" aria-live="polite">
+          <div class="stat">
+            <span class="stat-label">回答条数</span>
+            <strong id="recordCount">0</strong>
+          </div>
+          <div class="stat">
+            <span class="stat-label">实体词数</span>
+            <strong id="entityCount">0</strong>
+          </div>
+          <div class="stat">
+            <span class="stat-label">已评分</span>
+            <strong id="doneCount">0</strong>
+          </div>
+          <div class="stat">
+            <span class="stat-label">评分率</span>
+            <strong id="doneRate">0%</strong>
+          </div>
+        </div>
+      </section>
+
+      <section id="message" class="message" hidden></section>
+
+      <section class="workspace">
+        <aside class="record-pane">
+          <div class="filter-row">
+            <input id="searchInput" class="input" type="search" placeholder="搜索 Query / 实体词 / 回答内容" />
+          </div>
+          <div class="progress-bar" aria-hidden="true">
+            <span id="progressFill"></span>
+          </div>
+          <div id="recordList" class="record-list"></div>
+        </aside>
+
+        <section class="detail-pane">
+          <div id="emptyState" class="empty-state">
+            <h2>上传 Excel 后开始打标</h2>
+            <p>系统会提取每条回答中的红色实体词，并按 Query 维度聚合展示。</p>
+          </div>
+
+          <article id="detailContent" class="detail-content" hidden>
+            <div class="detail-header">
+              <div>
+                <div id="recordMeta" class="meta-line"></div>
+                <h2 id="recordTitle"></h2>
+              </div>
+              <div class="detail-actions">
+                <button id="prevRecordBtn" class="button secondary" type="button">上一条</button>
+                <button id="nextRecordBtn" class="button secondary" type="button">下一条</button>
+              </div>
+            </div>
+
+            <section class="answer-card">
+              <div class="section-title answer-title">
+                <span>原文内容</span>
+                <div class="selection-actions">
+                  <span id="selectionHint">选中原文中的词后，可添加为更适合的实体词</span>
+                  <button id="addManualEntityBtn" class="button soft" type="button" disabled>添加划线实体词</button>
+                </div>
+              </div>
+              <div id="answerView" class="answer-view"></div>
+            </section>
+
+            <section class="record-eval">
+              <div class="score-block">
+                <div class="section-title compact">回答整体评分</div>
+                <div id="recordScore" class="score-row" role="radiogroup" aria-label="回答整体评分"></div>
+              </div>
+              <label class="record-note">
+                <span>回答整体备注</span>
+                <textarea id="recordNote" class="textarea" placeholder="例如：实体词整体偏泛、漏掉核心事件、回答内容本身质量一般等"></textarea>
+              </label>
+            </section>
+
+          </article>
+        </section>
+      </section>
+    </main>
+
+    <script src="./app.js"></script>
+  </body>
+</html>
