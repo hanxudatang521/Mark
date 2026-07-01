@@ -9,6 +9,16 @@
     manual: "人工划线"
   };
 
+  const WEIBO_SEARCH_BASE_URL = "https://s.weibo.com/weibo?q=";
+
+  const SCORE_OPTIONS = [
+    ["bad", "差"],
+    ["pass", "合格"],
+    ["excellent", "优秀"]
+  ];
+
+  const SCORE_LABEL = Object.fromEntries(SCORE_OPTIONS);
+
   const state = {
     records: [],
     filteredRecords: [],
@@ -482,7 +492,7 @@
       state.records.forEach((record) => {
         const savedRecord = savedRecords[record.id];
         if (!savedRecord) return;
-        record.answerScore = savedRecord.answerScore || "";
+        record.answerScore = normalizeScore(savedRecord.answerScore);
         record.recordNote = savedRecord.recordNote || "";
         (savedRecord.manualEntities || []).forEach((manualEntity) => {
           if (!record.entities.some((entity) => entity.id === manualEntity.id)) {
@@ -565,15 +575,18 @@
   }
 
   function renderStats() {
-    const entityTotal = countEntities(state.records);
     const scoredTotal = state.records.filter((record) => record.answerScore).length;
-    const rate = state.records.length ? Math.round((scoredTotal / state.records.length) * 100) : 0;
+    const passTotal = state.records.filter((record) => record.answerScore === "pass" || record.answerScore === "excellent").length;
+    const excellentTotal = state.records.filter((record) => record.answerScore === "excellent").length;
+    const progressRate = state.records.length ? Math.round((scoredTotal / state.records.length) * 100) : 0;
+    const passRate = scoredTotal ? Math.round((passTotal / scoredTotal) * 100) : 0;
+    const excellentRate = scoredTotal ? Math.round((excellentTotal / scoredTotal) * 100) : 0;
 
     els.recordCount.textContent = String(state.records.length);
-    els.entityCount.textContent = String(entityTotal);
+    els.entityCount.textContent = `${passRate}%`;
     els.doneCount.textContent = String(scoredTotal);
-    els.doneRate.textContent = `${rate}%`;
-    els.progressFill.style.width = `${rate}%`;
+    els.doneRate.textContent = `${excellentRate}%`;
+    els.progressFill.style.width = `${progressRate}%`;
   }
 
   function renderRecordList() {
@@ -589,8 +602,8 @@
       button.className = `record-item${record.id === state.currentRecordId ? " active" : ""}`;
       button.dataset.recordId = record.id;
 
-      const statusClass = record.answerScore ? "good" : "pending";
-      const scoreText = record.answerScore ? `评分 ${record.answerScore}` : "未评分";
+      const statusClass = record.answerScore || "pending";
+      const scoreText = record.answerScore ? SCORE_LABEL[record.answerScore] : "未评分";
       const chips = record.entities
         .slice(0, 5)
         .map((entity) => `<span class="mini-chip ${entity.source === "manual" ? "manual" : ""}">${escapeHtml(entity.text)}</span>`)
@@ -635,10 +648,10 @@
 
   function renderRecordEval(record) {
     const score = String(record.answerScore || "");
-    els.recordScore.innerHTML = [1, 2, 3, 4, 5]
-      .map((value) => {
-        const active = score === String(value) ? " active" : "";
-        return `<button type="button" class="score-btn${active}" data-score="${value}" aria-pressed="${active ? "true" : "false"}">${value}</button>`;
+    els.recordScore.innerHTML = SCORE_OPTIONS
+      .map(([value, label]) => {
+        const active = score === value ? " active" : "";
+        return `<button type="button" class="score-btn ${value}${active}" data-score="${value}" aria-pressed="${active ? "true" : "false"}">${label}</button>`;
       })
       .join("");
     els.recordNote.value = record.recordNote || "";
@@ -653,6 +666,7 @@
           start: position.start,
           end: position.end,
           entityId: entity.id,
+          entityText: entity.text,
           source: entity.source || "algorithm"
         });
       });
@@ -668,16 +682,29 @@
         const s = Math.max(pos.start, cursor);
         const e = Math.min(pos.end, end);
         if (s < cursor || e <= s) return;
-        if (s > cursor) out += escapeHtml(text.slice(cursor, s));
+        if (s > cursor) out += renderSourceSpan(cursor, s, text.slice(cursor, s));
         const sourceClass = pos.source === "manual" ? " manual" : "";
-        out += `<span class="entity-highlight${sourceClass}" data-entity-id="${escapeHtml(pos.entityId)}">${escapeHtml(text.slice(s, e))}</span>`;
+        out += renderSourceSpan(
+          s,
+          e,
+          text.slice(s, e),
+          `entity-highlight${sourceClass}`,
+          `data-entity-id="${escapeHtml(pos.entityId)}" data-search-term="${escapeHtml(pos.entityText)}" title="点击去微博搜索：${escapeHtml(pos.entityText)}"`
+        );
         cursor = e;
       });
-      if (cursor < end) out += escapeHtml(text.slice(cursor, end));
+      if (cursor < end) out += renderSourceSpan(cursor, end, text.slice(cursor, end));
       return out;
     }
 
     els.answerView.innerHTML = renderMarkdown(text, renderSegment);
+  }
+
+  function renderSourceSpan(start, end, value, className = "", extraAttrs = "") {
+    if (!value) return "";
+    const classAttr = className ? ` class="${className}"` : "";
+    const attrs = extraAttrs ? ` ${extraAttrs}` : "";
+    return `<span${classAttr} data-source-start="${start}" data-source-end="${end}"${attrs}>${escapeHtml(value)}</span>`;
   }
 
   function renderMarkdown(text, renderSegment) {
@@ -931,6 +958,7 @@
     const score = button.dataset.score;
     record.answerScore = record.answerScore === score ? "" : score;
     saveDraft();
+    renderStats();
     renderRecordEval(record);
     renderRecordList();
   }
@@ -945,17 +973,18 @@
   function handleAnswerClick(event) {
     const target = event.target.closest("[data-entity-id]");
     if (!target) return;
-    if (!target.classList.contains("manual")) return;
     const record = getCurrentRecord();
     if (!record) return;
     const entityId = target.dataset.entityId;
     const entity = record.entities.find((item) => item.id === entityId);
-    if (!entity || entity.source !== "manual") return;
-    if (!confirm(`删除人工划线实体词「${entity.text}」?`)) return;
-    record.entities = record.entities.filter((item) => item.id !== entityId);
-    saveDraft();
-    applyFilters();
-    render();
+    const searchTerm = target.dataset.searchTerm || entity?.text || target.textContent.trim();
+    if (!searchTerm) return;
+    state.selectedEntityId = entityId;
+    window.open(buildWeiboSearchUrl(searchTerm), "_blank", "noopener,noreferrer");
+  }
+
+  function buildWeiboSearchUrl(term) {
+    return `${WEIBO_SEARCH_BASE_URL}${encodeURIComponent(term)}`;
   }
 
   function captureAnswerSelection() {
@@ -1035,12 +1064,14 @@
   }
 
   function getSelectionOffsets(container, range, originalText) {
-    const before = range.cloneRange();
-    before.selectNodeContents(container);
-    before.setEnd(range.startContainer, range.startOffset);
+    let start = getBoundarySourceOffset(range.startContainer, range.startOffset, "start");
+    let end = getBoundarySourceOffset(range.endContainer, range.endOffset, "end");
+    if (start == null || end == null || end <= start) {
+      return null;
+    }
 
-    let start = before.toString().length;
-    let end = start + range.toString().length;
+    start = Math.max(0, Math.min(start, originalText.length));
+    end = Math.max(0, Math.min(end, originalText.length));
     if (end <= start) return null;
 
     const selected = originalText.slice(start, end);
@@ -1052,6 +1083,85 @@
     const text = cleanEntity(originalText.slice(start, end));
     if (!text || end <= start) return null;
     return { start, end, text };
+  }
+
+  function getBoundarySourceOffset(node, offset, mode) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const sourceEl = closestSourceElement(node);
+      if (!sourceEl) return null;
+      const sourceStart = Number(sourceEl.dataset.sourceStart);
+      const sourceEnd = Number(sourceEl.dataset.sourceEnd);
+      const localOffset = textOffsetWithin(sourceEl, node, offset);
+      return clamp(sourceStart + localOffset, sourceStart, sourceEnd);
+    }
+
+    if (node.nodeType !== Node.ELEMENT_NODE) return null;
+
+    const childNodes = Array.from(node.childNodes);
+    if (mode === "start") {
+      for (let i = offset; i < childNodes.length; i += 1) {
+        const first = firstSourceElement(childNodes[i]);
+        if (first) return Number(first.dataset.sourceStart);
+      }
+      const own = node.dataset?.sourceEnd;
+      return own != null ? Number(own) : null;
+    }
+
+    for (let i = offset - 1; i >= 0; i -= 1) {
+      const last = lastSourceElement(childNodes[i]);
+      if (last) return Number(last.dataset.sourceEnd);
+    }
+    const own = node.dataset?.sourceStart;
+    return own != null ? Number(own) : null;
+  }
+
+  function closestSourceElement(node) {
+    let current = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    while (current && current !== els.answerView) {
+      if (current.dataset?.sourceStart != null && current.dataset?.sourceEnd != null) return current;
+      current = current.parentElement;
+    }
+    return null;
+  }
+
+  function firstSourceElement(node) {
+    if (!node) return null;
+    if (node.nodeType === Node.ELEMENT_NODE && node.dataset?.sourceStart != null) return node;
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT);
+    let current = walker.currentNode;
+    while (current) {
+      if (current.dataset?.sourceStart != null) return current;
+      current = walker.nextNode();
+    }
+    return null;
+  }
+
+  function lastSourceElement(node) {
+    if (!node) return null;
+    let result = node.nodeType === Node.ELEMENT_NODE && node.dataset?.sourceStart != null ? node : null;
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT);
+    let current = walker.currentNode;
+    while (current) {
+      if (current.dataset?.sourceStart != null) result = current;
+      current = walker.nextNode();
+    }
+    return result;
+  }
+
+  function textOffsetWithin(root, targetTextNode, targetOffset) {
+    let total = 0;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let current = walker.nextNode();
+    while (current) {
+      if (current === targetTextNode) return total + targetOffset;
+      total += current.nodeValue.length;
+      current = walker.nextNode();
+    }
+    return total;
+  }
+
+  function clamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
   }
 
   function clearPendingSelection() {
@@ -1113,7 +1223,7 @@
       row.rowNumber,
       row.cellRef,
       row.query,
-      row.answerScore,
+      SCORE_LABEL[row.answerScore] || row.answerScore,
       row.recordNote,
       row.entity,
       SOURCE_LABEL[row.source] || row.source,
@@ -1126,13 +1236,18 @@
   }
 
   function exportJson() {
+    const scoredTotal = state.records.filter((record) => record.answerScore).length;
+    const passTotal = state.records.filter((record) => record.answerScore === "pass" || record.answerScore === "excellent").length;
+    const excellentTotal = state.records.filter((record) => record.answerScore === "excellent").length;
     const payload = {
       file: state.currentFile,
       exportedAt: new Date().toISOString(),
       summary: {
         records: state.records.length,
         entities: countEntities(state.records),
-        scored: state.records.filter((record) => record.answerScore).length
+        scored: scoredTotal,
+        passRate: scoredTotal ? Math.round((passTotal / scoredTotal) * 100) : 0,
+        excellentRate: scoredTotal ? Math.round((excellentTotal / scoredTotal) * 100) : 0
       },
       rows: buildExportRows()
     };
@@ -1147,6 +1262,7 @@
         cellRef: record.cellRef,
         query: record.query,
         answerScore: record.answerScore,
+        answerScoreLabel: SCORE_LABEL[record.answerScore] || record.answerScore,
         recordNote: record.recordNote,
         entity: entity.text,
         source: entity.source || "algorithm",
@@ -1167,6 +1283,19 @@
 
   function countEntities(records) {
     return records.reduce((sum, record) => sum + record.entities.length, 0);
+  }
+
+  function normalizeScore(value) {
+    if (!value) return "";
+    if (value === "bad" || value === "pass" || value === "excellent") return value;
+    if (value === "差") return "bad";
+    if (value === "合格") return "pass";
+    if (value === "优秀") return "excellent";
+    const number = Number(value);
+    if (!Number.isFinite(number)) return "";
+    if (number <= 2) return "bad";
+    if (number <= 4) return "pass";
+    return "excellent";
   }
 
   function setBusy(isBusy) {
