@@ -24,6 +24,9 @@
     filteredRecords: [],
     currentRecordId: null,
     selectedEntityId: null,
+    activePopoverEntityId: null,
+    activePopoverTarget: null,
+    popoverHideTimer: null,
     pendingSelection: null,
     storageKey: null,
     currentFile: null
@@ -50,6 +53,11 @@
     answerView: document.getElementById("answerView"),
     selectionHint: document.getElementById("selectionHint"),
     addManualEntityBtn: document.getElementById("addManualEntityBtn"),
+    entityPopover: document.getElementById("entityPopover"),
+    entitySearchBtn: document.getElementById("entitySearchBtn"),
+    entityNoteBtn: document.getElementById("entityNoteBtn"),
+    entityNoteEditor: document.getElementById("entityNoteEditor"),
+    entityNoteInput: document.getElementById("entityNoteInput"),
     prevRecordBtn: document.getElementById("prevRecordBtn"),
     nextRecordBtn: document.getElementById("nextRecordBtn"),
     exportCsvBtn: document.getElementById("exportCsvBtn"),
@@ -65,14 +73,24 @@
   els.recordScore.addEventListener("click", handleScoreClick);
   els.recordNote.addEventListener("input", handleRecordNoteInput);
   els.answerView.addEventListener("click", handleAnswerClick);
+  els.answerView.addEventListener("mouseover", handleAnswerMouseOver);
+  els.answerView.addEventListener("mouseout", handleAnswerMouseOut);
   els.answerView.addEventListener("mouseup", captureAnswerSelection);
   els.answerView.addEventListener("keyup", captureAnswerSelection);
+  els.entityPopover.addEventListener("mouseenter", cancelEntityPopoverHide);
+  els.entityPopover.addEventListener("mouseleave", scheduleEntityPopoverHide);
+  els.entitySearchBtn.addEventListener("click", searchActiveEntity);
+  els.entityNoteBtn.addEventListener("click", toggleActiveEntityNoteEditor);
+  els.entityNoteInput.addEventListener("input", handleEntityNoteInput);
   els.addManualEntityBtn.addEventListener("click", addManualEntityFromSelection);
   els.prevRecordBtn.addEventListener("click", () => moveRecord(-1));
   els.nextRecordBtn.addEventListener("click", () => moveRecord(1));
   els.exportCsvBtn.addEventListener("click", exportCsv);
   els.exportJsonBtn.addEventListener("click", exportJson);
+  document.addEventListener("click", handleDocumentClick);
   document.addEventListener("keydown", handleKeyboard);
+  window.addEventListener("scroll", hideEntityPopover, { passive: true });
+  window.addEventListener("resize", hideEntityPopover);
 
   async function handleFileInput(event) {
     const file = event.target.files && event.target.files[0];
@@ -399,6 +417,7 @@
           id: `${sheetName}!${cell.ref}:${hashText(key)}`,
           text: entityText,
           source: "algorithm",
+          note: "",
           count: 0,
           positions: []
         });
@@ -494,15 +513,25 @@
         if (!savedRecord) return;
         record.answerScore = normalizeScore(savedRecord.answerScore);
         record.recordNote = savedRecord.recordNote || "";
+        const savedEntityNotes = savedRecord.entityNotes || {};
+        record.entities.forEach((entity) => {
+          if (Object.prototype.hasOwnProperty.call(savedEntityNotes, entity.id)) {
+            entity.note = savedEntityNotes[entity.id] || "";
+          }
+        });
         (savedRecord.manualEntities || []).forEach((manualEntity) => {
           if (!record.entities.some((entity) => entity.id === manualEntity.id)) {
             record.entities.push({
               id: manualEntity.id,
               text: manualEntity.text,
               source: "manual",
+              note: manualEntity.note || savedEntityNotes[manualEntity.id] || "",
               count: manualEntity.count || 1,
               positions: manualEntity.positions || []
             });
+          } else if (manualEntity.note) {
+            const entity = record.entities.find((item) => item.id === manualEntity.id);
+            entity.note = manualEntity.note;
           }
         });
       });
@@ -516,15 +545,22 @@
     if (!state.storageKey || !state.records.length) return;
     const records = {};
     state.records.forEach((record) => {
+      const entityNotes = {};
+      record.entities.forEach((entity) => {
+        const note = (entity.note || "").trim();
+        if (note) entityNotes[entity.id] = note;
+      });
       records[record.id] = {
         answerScore: record.answerScore,
         recordNote: record.recordNote,
+        entityNotes,
         manualEntities: record.entities
           .filter((entity) => entity.source === "manual")
           .map((entity) => ({
             id: entity.id,
             text: entity.text,
             source: entity.source,
+            note: entity.note || "",
             count: entity.count,
             positions: entity.positions
           }))
@@ -552,7 +588,7 @@
         record.answerScore,
         record.sheetName,
         record.cellRef,
-        ...record.entities.map((entity) => `${entity.text} ${SOURCE_LABEL[entity.source] || entity.source}`)
+        ...record.entities.map((entity) => `${entity.text} ${entity.note || ""} ${SOURCE_LABEL[entity.source] || entity.source}`)
       ]
         .join("\n")
         .toLowerCase();
@@ -626,6 +662,7 @@
   function renderDetail() {
     const record = getCurrentRecord();
     if (!record) {
+      hideEntityPopover();
       els.emptyState.hidden = false;
       els.detailContent.hidden = true;
       return;
@@ -667,7 +704,8 @@
           end: position.end,
           entityId: entity.id,
           entityText: entity.text,
-          source: entity.source || "algorithm"
+          source: entity.source || "algorithm",
+          hasNote: Boolean((entity.note || "").trim())
         });
       });
     });
@@ -684,12 +722,13 @@
         if (s < cursor || e <= s) return;
         if (s > cursor) out += renderSourceSpan(cursor, s, text.slice(cursor, s));
         const sourceClass = pos.source === "manual" ? " manual" : "";
+        const noteClass = pos.hasNote ? " has-note" : "";
         out += renderSourceSpan(
           s,
           e,
           text.slice(s, e),
-          `entity-highlight${sourceClass}`,
-          `data-entity-id="${escapeHtml(pos.entityId)}" data-search-term="${escapeHtml(pos.entityText)}" title="点击去微博搜索：${escapeHtml(pos.entityText)}"`
+          `entity-highlight${sourceClass}${noteClass}`,
+          `data-entity-id="${escapeHtml(pos.entityId)}" data-search-term="${escapeHtml(pos.entityText)}" title="悬停可搜索或备注：${escapeHtml(pos.entityText)}"`
         );
         cursor = e;
       });
@@ -944,6 +983,7 @@
   function handleRecordClick(event) {
     const item = event.target.closest(".record-item");
     if (!item) return;
+    hideEntityPopover();
     state.currentRecordId = item.dataset.recordId;
     state.selectedEntityId = getCurrentRecord()?.entities[0]?.id || null;
     clearPendingSelection();
@@ -976,15 +1016,131 @@
     const record = getCurrentRecord();
     if (!record) return;
     const entityId = target.dataset.entityId;
-    const entity = record.entities.find((item) => item.id === entityId);
-    const searchTerm = target.dataset.searchTerm || entity?.text || target.textContent.trim();
-    if (!searchTerm) return;
     state.selectedEntityId = entityId;
-    window.open(buildWeiboSearchUrl(searchTerm), "_blank", "noopener,noreferrer");
+    showEntityPopover(target, false);
   }
 
   function buildWeiboSearchUrl(term) {
     return `${WEIBO_SEARCH_BASE_URL}${encodeURIComponent(term)}`;
+  }
+
+  function handleAnswerMouseOver(event) {
+    const target = event.target.closest("[data-entity-id]");
+    if (!target || !els.answerView.contains(target)) return;
+    cancelEntityPopoverHide();
+    showEntityPopover(target, false);
+  }
+
+  function handleAnswerMouseOut(event) {
+    const target = event.target.closest("[data-entity-id]");
+    if (!target || !els.answerView.contains(target)) return;
+    const next = event.relatedTarget;
+    if (next && (target.contains(next) || els.entityPopover.contains(next))) return;
+    scheduleEntityPopoverHide();
+  }
+
+  function showEntityPopover(target, showEditor) {
+    const record = getCurrentRecord();
+    if (!record || !target) return;
+    const entityId = target.dataset.entityId;
+    const entity = record.entities.find((item) => item.id === entityId);
+    if (!entity) return;
+
+    state.activePopoverEntityId = entityId;
+    state.activePopoverTarget = target;
+    state.selectedEntityId = entityId;
+    els.entityNoteInput.value = entity.note || "";
+    els.entityNoteEditor.hidden = !showEditor;
+    els.entityNoteBtn.classList.toggle("active", showEditor);
+    positionEntityPopover(target);
+    els.entityPopover.hidden = false;
+  }
+
+  function positionEntityPopover(target) {
+    const rect = target.getBoundingClientRect();
+    const popover = els.entityPopover;
+    popover.style.left = "0px";
+    popover.style.top = "0px";
+    popover.hidden = false;
+    const width = popover.offsetWidth || 260;
+    const height = popover.offsetHeight || 48;
+    const margin = 10;
+    const left = Math.min(
+      Math.max(rect.left + rect.width / 2 - width / 2, margin),
+      window.innerWidth - width - margin
+    );
+    const preferredTop = rect.top - height - 8;
+    const top = preferredTop > margin ? preferredTop : rect.bottom + 8;
+    popover.style.left = `${left}px`;
+    popover.style.top = `${Math.min(top, window.innerHeight - height - margin)}px`;
+  }
+
+  function cancelEntityPopoverHide() {
+    if (state.popoverHideTimer) {
+      clearTimeout(state.popoverHideTimer);
+      state.popoverHideTimer = null;
+    }
+  }
+
+  function scheduleEntityPopoverHide() {
+    cancelEntityPopoverHide();
+    state.popoverHideTimer = window.setTimeout(hideEntityPopover, 180);
+  }
+
+  function hideEntityPopover() {
+    cancelEntityPopoverHide();
+    state.activePopoverEntityId = null;
+    state.activePopoverTarget = null;
+    els.entityPopover.hidden = true;
+    els.entityNoteEditor.hidden = true;
+    els.entityNoteBtn.classList.remove("active");
+  }
+
+  function getActiveEntity() {
+    const record = getCurrentRecord();
+    if (!record || !state.activePopoverEntityId) return null;
+    return record.entities.find((entity) => entity.id === state.activePopoverEntityId) || null;
+  }
+
+  function searchActiveEntity() {
+    const entity = getActiveEntity();
+    if (!entity) return;
+    window.open(buildWeiboSearchUrl(entity.text), "_blank", "noopener,noreferrer");
+  }
+
+  function toggleActiveEntityNoteEditor() {
+    const entity = getActiveEntity();
+    if (!entity) return;
+    const nextHidden = !els.entityNoteEditor.hidden;
+    els.entityNoteEditor.hidden = nextHidden;
+    els.entityNoteBtn.classList.toggle("active", !nextHidden);
+    els.entityNoteInput.value = entity.note || "";
+    if (!nextHidden) {
+      positionEntityPopover(state.activePopoverTarget);
+      els.entityNoteInput.focus();
+    }
+  }
+
+  function handleEntityNoteInput(event) {
+    const entity = getActiveEntity();
+    if (!entity) return;
+    entity.note = event.target.value;
+    saveDraft();
+    renderRecordList();
+    if (state.activePopoverTarget) {
+      state.activePopoverTarget.classList.toggle("has-note", Boolean(entity.note.trim()));
+    }
+  }
+
+  function handleDocumentClick(event) {
+    if (
+      els.entityPopover.hidden ||
+      els.entityPopover.contains(event.target) ||
+      event.target.closest("[data-entity-id]")
+    ) {
+      return;
+    }
+    hideEntityPopover();
   }
 
   function captureAnswerSelection() {
@@ -1195,6 +1351,7 @@
     if (index < 0) return;
     const next = state.filteredRecords[index + direction];
     if (!next) return;
+    hideEntityPopover();
     state.currentRecordId = next.id;
     state.selectedEntityId = next.entities[0]?.id || null;
     clearPendingSelection();
@@ -1203,39 +1360,42 @@
 
   function exportCsv() {
     const rows = buildExportRows();
+    if (!rows.length) {
+      showMessage("当前没有已打分或已标注备注的内容可导出。");
+      return;
+    }
     const headers = [
-      "文件名",
-      "Sheet",
-      "行号",
-      "单元格",
       "Query",
+      "正文内容",
       "回答评分",
       "回答整体备注",
-      "实体词",
-      "实体词来源",
-      "出现次数",
-      "位置",
-      "回答原文"
+      "算法标注实体词",
+      "人工补充实体词",
+      "人工补充位置",
+      "实体词备注",
+      "来源位置"
     ];
     const csvRows = [headers, ...rows.map((row) => [
-      state.currentFile?.name || "",
-      row.sheetName,
-      row.rowNumber,
-      row.cellRef,
       row.query,
+      row.answerText,
       SCORE_LABEL[row.answerScore] || row.answerScore,
       row.recordNote,
-      row.entity,
-      SOURCE_LABEL[row.source] || row.source,
-      row.count,
-      row.positions,
-      row.answerText
+      row.algorithmEntities,
+      row.manualEntities,
+      row.manualPositions,
+      row.entityNotes,
+      row.sourceCell
     ])];
     const csv = "\ufeff" + csvRows.map((row) => row.map(csvEscape).join(",")).join("\n");
     downloadText(`实体词评测结果_${dateStamp()}.csv`, csv, "text/csv;charset=utf-8");
   }
 
   function exportJson() {
+    const rows = buildExportRows();
+    if (!rows.length) {
+      showMessage("当前没有已打分或已标注备注的内容可导出。");
+      return;
+    }
     const scoredTotal = state.records.filter((record) => record.answerScore).length;
     const passTotal = state.records.filter((record) => record.answerScore === "pass" || record.answerScore === "excellent").length;
     const excellentTotal = state.records.filter((record) => record.answerScore === "excellent").length;
@@ -1243,34 +1403,63 @@
       file: state.currentFile,
       exportedAt: new Date().toISOString(),
       summary: {
-        records: state.records.length,
-        entities: countEntities(state.records),
+        totalRecords: state.records.length,
+        exportedRecords: rows.length,
+        totalEntities: countEntities(state.records),
         scored: scoredTotal,
         passRate: scoredTotal ? Math.round((passTotal / scoredTotal) * 100) : 0,
         excellentRate: scoredTotal ? Math.round((excellentTotal / scoredTotal) * 100) : 0
       },
-      rows: buildExportRows()
+      rows
     };
     downloadText(`实体词评测结果_${dateStamp()}.json`, JSON.stringify(payload, null, 2), "application/json;charset=utf-8");
   }
 
   function buildExportRows() {
-    return state.records.flatMap((record) =>
-      record.entities.map((entity) => ({
-        sheetName: record.sheetName,
-        rowNumber: record.rowNumber,
-        cellRef: record.cellRef,
+    return state.records.filter(isRecordTouched).map((record) => {
+      const algorithmEntities = record.entities.filter((entity) => (entity.source || "algorithm") === "algorithm");
+      const manualEntities = record.entities.filter((entity) => entity.source === "manual");
+      const notedEntities = record.entities.filter((entity) => (entity.note || "").trim());
+      return {
         query: record.query,
+        answerText: record.answerText,
         answerScore: record.answerScore,
         answerScoreLabel: SCORE_LABEL[record.answerScore] || record.answerScore,
         recordNote: record.recordNote,
-        entity: entity.text,
-        source: entity.source || "algorithm",
-        count: entity.count,
-        positions: entity.positions.map((position) => `${position.start}-${position.end}`).join("|"),
-        answerText: record.answerText
-      }))
+        algorithmEntities: formatEntityList(algorithmEntities),
+        manualEntities: formatEntityList(manualEntities),
+        manualPositions: formatEntityPositions(manualEntities),
+        entityNotes: formatEntityNotes(notedEntities),
+        sourceCell: `${record.sheetName}!${record.cellRef}`
+      };
+    });
+  }
+
+  function isRecordTouched(record) {
+    return Boolean(
+      record.answerScore ||
+      (record.recordNote || "").trim() ||
+      record.entities.some((entity) => entity.source === "manual" || (entity.note || "").trim())
     );
+  }
+
+  function formatEntityList(entities) {
+    return entities.map((entity) => entity.text).filter(Boolean).join("、");
+  }
+
+  function formatEntityPositions(entities) {
+    return entities
+      .flatMap((entity) =>
+        entity.positions.map((position) => `${entity.text}:${position.start}-${position.end}`)
+      )
+      .join("、");
+  }
+
+  function formatEntityNotes(entities) {
+    return entities
+      .map((entity) => `${entity.text}:${(entity.note || "").trim()}`)
+      .filter(Boolean)
+      .join("、");
   }
 
   function getCurrentRecord() {

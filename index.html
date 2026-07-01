@@ -79,17 +79,6 @@
               </div>
             </div>
 
-            <section class="answer-card">
-              <div class="section-title answer-title">
-                <span>正文内容</span>
-                <div class="selection-actions">
-                  <span id="selectionHint">选中原文中的词后，可添加为更适合的实体词</span>
-                  <button id="addManualEntityBtn" class="button soft" type="button" disabled>添加划线实体词</button>
-                </div>
-              </div>
-              <div id="answerView" class="answer-view"></div>
-            </section>
-
             <section class="record-eval">
               <div class="score-block">
                 <div class="section-title compact">回答整体评分</div>
@@ -101,10 +90,32 @@
               </label>
             </section>
 
+            <section class="answer-card">
+              <div class="section-title answer-title">
+                <span>正文内容</span>
+                <div class="selection-actions">
+                  <span id="selectionHint">选中原文中的词后，可添加为更适合的实体词</span>
+                  <button id="addManualEntityBtn" class="button soft" type="button" disabled>添加划线实体词</button>
+                </div>
+              </div>
+              <div id="answerView" class="answer-view"></div>
+            </section>
+
           </article>
         </section>
       </section>
     </main>
+
+    <div id="entityPopover" class="entity-popover" hidden>
+      <div class="entity-popover-actions">
+        <button id="entitySearchBtn" class="entity-action-btn" type="button">去搜索</button>
+        <button id="entityNoteBtn" class="entity-action-btn" type="button">备注</button>
+      </div>
+      <label id="entityNoteEditor" class="entity-note-editor" hidden>
+        <span>实体词备注</span>
+        <textarea id="entityNoteInput" class="textarea" placeholder="给这个实体词单独写备注"></textarea>
+      </label>
+    </div>
 
     <script src="./app.js"></script>
   </body>
