@@ -888,8 +888,14 @@ textarea {
   backdrop-filter: blur(8px);
 }
 
-.selection-popover .entity-action-btn {
-  min-width: 106px;
+.selection-popover {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(96px, 1fr));
+  gap: 6px;
+}
+
+.selection-popover[hidden] {
+  display: none !important;
 }
 
 .entity-popover-actions {
@@ -913,6 +919,18 @@ textarea {
   border-color: var(--primary);
   color: var(--primary);
   background: var(--primary-weak);
+}
+
+.entity-action-btn.danger {
+  grid-column: 1 / -1;
+  color: var(--bad);
+  border-color: #f0b5b2;
+  background: #fff;
+}
+
+.entity-action-btn.danger:hover {
+  border-color: var(--bad);
+  background: var(--bad-bg);
 }
 
 .entity-note-editor {

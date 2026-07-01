@@ -61,10 +61,12 @@
     answerView: document.getElementById("answerView"),
     selectionHint: document.getElementById("selectionHint"),
     addManualEntityBtn: document.getElementById("addManualEntityBtn"),
+    selectionSearchBtn: document.getElementById("selectionSearchBtn"),
     selectionPopover: document.getElementById("selectionPopover"),
     entityPopover: document.getElementById("entityPopover"),
     entitySearchBtn: document.getElementById("entitySearchBtn"),
     entityNoteBtn: document.getElementById("entityNoteBtn"),
+    entityDeleteBtn: document.getElementById("entityDeleteBtn"),
     entityNoteEditor: document.getElementById("entityNoteEditor"),
     entityScoreRow: document.getElementById("entityScoreRow"),
     entityNoteInput: document.getElementById("entityNoteInput"),
@@ -87,9 +89,11 @@
   els.answerView.addEventListener("keyup", captureAnswerSelection);
   els.entitySearchBtn.addEventListener("click", searchActiveEntity);
   els.entityNoteBtn.addEventListener("click", toggleActiveEntityNoteEditor);
+  els.entityDeleteBtn.addEventListener("click", deleteActiveManualEntity);
   els.entityScoreRow.addEventListener("click", handleEntityScoreClick);
   els.entityNoteInput.addEventListener("input", handleEntityNoteInput);
   els.addManualEntityBtn.addEventListener("click", addManualEntityFromSelection);
+  els.selectionSearchBtn.addEventListener("click", searchPendingSelection);
   els.prevRecordBtn.addEventListener("click", () => moveRecord(-1));
   els.nextRecordBtn.addEventListener("click", () => moveRecord(1));
   els.exportCsvBtn.addEventListener("click", exportCsv);
@@ -1061,6 +1065,7 @@
     els.entityNoteInput.value = entity.note || "";
     els.entityNoteEditor.hidden = !showEditor;
     els.entityNoteBtn.classList.toggle("active", showEditor);
+    els.entityDeleteBtn.hidden = entity.source !== "manual";
     positionEntityPopover(target);
     els.entityPopover.hidden = false;
   }
@@ -1092,6 +1097,7 @@
     els.entityPopover.hidden = true;
     els.entityNoteEditor.hidden = true;
     els.entityNoteBtn.classList.remove("active");
+    els.entityDeleteBtn.hidden = true;
     els.entityScoreRow.innerHTML = "";
     if (record && !els.detailContent.hidden) {
       renderAnswer(record);
@@ -1108,6 +1114,20 @@
     const entity = getActiveEntity();
     if (!entity) return;
     window.open(buildWeiboSearchUrl(entity.text), "_blank", "noopener,noreferrer");
+  }
+
+  function deleteActiveManualEntity(event) {
+    event.stopPropagation();
+    const record = getCurrentRecord();
+    const entity = getActiveEntity();
+    if (!record || !entity || entity.source !== "manual") return;
+
+    record.entities = record.entities.filter((item) => item.id !== entity.id);
+    hideEntityPopover();
+    clearPendingSelection();
+    saveDraft();
+    applyFilters();
+    render();
   }
 
   function toggleActiveEntityNoteEditor() {
@@ -1253,6 +1273,13 @@
     saveDraft();
     applyFilters();
     render();
+  }
+
+  function searchPendingSelection(event) {
+    event.stopPropagation();
+    const selection = state.pendingSelection;
+    if (!selection || !selection.text) return;
+    window.open(buildWeiboSearchUrl(selection.text), "_blank", "noopener,noreferrer");
   }
 
   function getSelectionOffsets(container, range, originalText) {
