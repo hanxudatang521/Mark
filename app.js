@@ -19,6 +19,14 @@
 
   const SCORE_LABEL = Object.fromEntries(SCORE_OPTIONS);
 
+  const ENTITY_SCORE_OPTIONS = [
+    ["bad", "差"],
+    ["pass", "合格"],
+    ["excellent", "优秀"]
+  ];
+
+  const ENTITY_SCORE_LABEL = Object.fromEntries(ENTITY_SCORE_OPTIONS);
+
   const state = {
     records: [],
     filteredRecords: [],
@@ -26,8 +34,8 @@
     selectedEntityId: null,
     activePopoverEntityId: null,
     activePopoverTarget: null,
-    popoverHideTimer: null,
     pendingSelection: null,
+    pendingSelectionRect: null,
     storageKey: null,
     currentFile: null
   };
@@ -53,10 +61,12 @@
     answerView: document.getElementById("answerView"),
     selectionHint: document.getElementById("selectionHint"),
     addManualEntityBtn: document.getElementById("addManualEntityBtn"),
+    selectionPopover: document.getElementById("selectionPopover"),
     entityPopover: document.getElementById("entityPopover"),
     entitySearchBtn: document.getElementById("entitySearchBtn"),
     entityNoteBtn: document.getElementById("entityNoteBtn"),
     entityNoteEditor: document.getElementById("entityNoteEditor"),
+    entityScoreRow: document.getElementById("entityScoreRow"),
     entityNoteInput: document.getElementById("entityNoteInput"),
     prevRecordBtn: document.getElementById("prevRecordBtn"),
     nextRecordBtn: document.getElementById("nextRecordBtn"),
@@ -73,14 +83,11 @@
   els.recordScore.addEventListener("click", handleScoreClick);
   els.recordNote.addEventListener("input", handleRecordNoteInput);
   els.answerView.addEventListener("click", handleAnswerClick);
-  els.answerView.addEventListener("mouseover", handleAnswerMouseOver);
-  els.answerView.addEventListener("mouseout", handleAnswerMouseOut);
   els.answerView.addEventListener("mouseup", captureAnswerSelection);
   els.answerView.addEventListener("keyup", captureAnswerSelection);
-  els.entityPopover.addEventListener("mouseenter", cancelEntityPopoverHide);
-  els.entityPopover.addEventListener("mouseleave", scheduleEntityPopoverHide);
   els.entitySearchBtn.addEventListener("click", searchActiveEntity);
   els.entityNoteBtn.addEventListener("click", toggleActiveEntityNoteEditor);
+  els.entityScoreRow.addEventListener("click", handleEntityScoreClick);
   els.entityNoteInput.addEventListener("input", handleEntityNoteInput);
   els.addManualEntityBtn.addEventListener("click", addManualEntityFromSelection);
   els.prevRecordBtn.addEventListener("click", () => moveRecord(-1));
@@ -89,8 +96,8 @@
   els.exportJsonBtn.addEventListener("click", exportJson);
   document.addEventListener("click", handleDocumentClick);
   document.addEventListener("keydown", handleKeyboard);
-  window.addEventListener("scroll", hideEntityPopover, { passive: true });
-  window.addEventListener("resize", hideEntityPopover);
+  window.addEventListener("scroll", clearPendingSelection, { passive: true });
+  window.addEventListener("resize", clearPendingSelection);
 
   async function handleFileInput(event) {
     const file = event.target.files && event.target.files[0];
@@ -113,7 +120,7 @@
       applySavedDraft();
       applyFilters();
       state.currentRecordId = state.filteredRecords[0]?.id || null;
-      state.selectedEntityId = getCurrentRecord()?.entities[0]?.id || null;
+      state.selectedEntityId = null;
       clearPendingSelection();
 
       if (!records.length) {
@@ -417,6 +424,7 @@
           id: `${sheetName}!${cell.ref}:${hashText(key)}`,
           text: entityText,
           source: "algorithm",
+          score: "",
           note: "",
           count: 0,
           positions: []
@@ -514,9 +522,13 @@
         record.answerScore = normalizeScore(savedRecord.answerScore);
         record.recordNote = savedRecord.recordNote || "";
         const savedEntityNotes = savedRecord.entityNotes || {};
+        const savedEntityScores = savedRecord.entityScores || {};
         record.entities.forEach((entity) => {
           if (Object.prototype.hasOwnProperty.call(savedEntityNotes, entity.id)) {
             entity.note = savedEntityNotes[entity.id] || "";
+          }
+          if (Object.prototype.hasOwnProperty.call(savedEntityScores, entity.id)) {
+            entity.score = normalizeEntityScore(savedEntityScores[entity.id]);
           }
         });
         (savedRecord.manualEntities || []).forEach((manualEntity) => {
@@ -525,13 +537,15 @@
               id: manualEntity.id,
               text: manualEntity.text,
               source: "manual",
+              score: normalizeEntityScore(manualEntity.score || savedEntityScores[manualEntity.id]),
               note: manualEntity.note || savedEntityNotes[manualEntity.id] || "",
               count: manualEntity.count || 1,
               positions: manualEntity.positions || []
             });
-          } else if (manualEntity.note) {
+          } else if (manualEntity.note || manualEntity.score) {
             const entity = record.entities.find((item) => item.id === manualEntity.id);
-            entity.note = manualEntity.note;
+            if (manualEntity.note) entity.note = manualEntity.note;
+            if (manualEntity.score) entity.score = normalizeEntityScore(manualEntity.score);
           }
         });
       });
@@ -546,20 +560,24 @@
     const records = {};
     state.records.forEach((record) => {
       const entityNotes = {};
+      const entityScores = {};
       record.entities.forEach((entity) => {
         const note = (entity.note || "").trim();
         if (note) entityNotes[entity.id] = note;
+        if (entity.score) entityScores[entity.id] = entity.score;
       });
       records[record.id] = {
         answerScore: record.answerScore,
         recordNote: record.recordNote,
         entityNotes,
+        entityScores,
         manualEntities: record.entities
           .filter((entity) => entity.source === "manual")
           .map((entity) => ({
             id: entity.id,
             text: entity.text,
             source: entity.source,
+            score: entity.score || "",
             note: entity.note || "",
             count: entity.count,
             positions: entity.positions
@@ -597,7 +615,7 @@
 
     if (state.currentRecordId && !state.filteredRecords.some((record) => record.id === state.currentRecordId)) {
       state.currentRecordId = state.filteredRecords[0]?.id || null;
-      state.selectedEntityId = getCurrentRecord()?.entities[0]?.id || null;
+      state.selectedEntityId = null;
     }
   }
 
@@ -668,8 +686,8 @@
       return;
     }
 
-    if (!state.selectedEntityId || !record.entities.some((entity) => entity.id === state.selectedEntityId)) {
-      state.selectedEntityId = record.entities[0]?.id || null;
+    if (state.selectedEntityId && !record.entities.some((entity) => entity.id === state.selectedEntityId)) {
+      state.selectedEntityId = null;
     }
 
     els.emptyState.hidden = true;
@@ -705,7 +723,7 @@
           entityId: entity.id,
           entityText: entity.text,
           source: entity.source || "algorithm",
-          hasNote: Boolean((entity.note || "").trim())
+          hasNote: Boolean((entity.note || "").trim() || entity.score)
         });
       });
     });
@@ -723,12 +741,13 @@
         if (s > cursor) out += renderSourceSpan(cursor, s, text.slice(cursor, s));
         const sourceClass = pos.source === "manual" ? " manual" : "";
         const noteClass = pos.hasNote ? " has-note" : "";
+        const selectedClass = pos.entityId === state.selectedEntityId ? " selected" : "";
         out += renderSourceSpan(
           s,
           e,
           text.slice(s, e),
-          `entity-highlight${sourceClass}${noteClass}`,
-          `data-entity-id="${escapeHtml(pos.entityId)}" data-search-term="${escapeHtml(pos.entityText)}" title="悬停可搜索或备注：${escapeHtml(pos.entityText)}"`
+          `entity-highlight${sourceClass}${noteClass}${selectedClass}`,
+          `data-entity-id="${escapeHtml(pos.entityId)}" data-search-term="${escapeHtml(pos.entityText)}" title="点击选中实体词：${escapeHtml(pos.entityText)}"`
         );
         cursor = e;
       });
@@ -985,7 +1004,7 @@
     if (!item) return;
     hideEntityPopover();
     state.currentRecordId = item.dataset.recordId;
-    state.selectedEntityId = getCurrentRecord()?.entities[0]?.id || null;
+    state.selectedEntityId = null;
     clearPendingSelection();
     render();
   }
@@ -1017,26 +1036,15 @@
     if (!record) return;
     const entityId = target.dataset.entityId;
     state.selectedEntityId = entityId;
-    showEntityPopover(target, false);
+    els.answerView.querySelectorAll(".entity-highlight.selected").forEach((item) => {
+      item.classList.remove("selected");
+    });
+    target.classList.add("selected");
+    showEntityPopover(target, entityId === state.activePopoverEntityId && !els.entityNoteEditor.hidden);
   }
 
   function buildWeiboSearchUrl(term) {
     return `${WEIBO_SEARCH_BASE_URL}${encodeURIComponent(term)}`;
-  }
-
-  function handleAnswerMouseOver(event) {
-    const target = event.target.closest("[data-entity-id]");
-    if (!target || !els.answerView.contains(target)) return;
-    cancelEntityPopoverHide();
-    showEntityPopover(target, false);
-  }
-
-  function handleAnswerMouseOut(event) {
-    const target = event.target.closest("[data-entity-id]");
-    if (!target || !els.answerView.contains(target)) return;
-    const next = event.relatedTarget;
-    if (next && (target.contains(next) || els.entityPopover.contains(next))) return;
-    scheduleEntityPopoverHide();
   }
 
   function showEntityPopover(target, showEditor) {
@@ -1049,6 +1057,7 @@
     state.activePopoverEntityId = entityId;
     state.activePopoverTarget = target;
     state.selectedEntityId = entityId;
+    renderEntityScoreRow(entity);
     els.entityNoteInput.value = entity.note || "";
     els.entityNoteEditor.hidden = !showEditor;
     els.entityNoteBtn.classList.toggle("active", showEditor);
@@ -1075,25 +1084,18 @@
     popover.style.top = `${Math.min(top, window.innerHeight - height - margin)}px`;
   }
 
-  function cancelEntityPopoverHide() {
-    if (state.popoverHideTimer) {
-      clearTimeout(state.popoverHideTimer);
-      state.popoverHideTimer = null;
-    }
-  }
-
-  function scheduleEntityPopoverHide() {
-    cancelEntityPopoverHide();
-    state.popoverHideTimer = window.setTimeout(hideEntityPopover, 180);
-  }
-
   function hideEntityPopover() {
-    cancelEntityPopoverHide();
+    const record = getCurrentRecord();
     state.activePopoverEntityId = null;
     state.activePopoverTarget = null;
+    state.selectedEntityId = null;
     els.entityPopover.hidden = true;
     els.entityNoteEditor.hidden = true;
     els.entityNoteBtn.classList.remove("active");
+    els.entityScoreRow.innerHTML = "";
+    if (record && !els.detailContent.hidden) {
+      renderAnswer(record);
+    }
   }
 
   function getActiveEntity() {
@@ -1111,14 +1113,12 @@
   function toggleActiveEntityNoteEditor() {
     const entity = getActiveEntity();
     if (!entity) return;
-    const nextHidden = !els.entityNoteEditor.hidden;
-    els.entityNoteEditor.hidden = nextHidden;
-    els.entityNoteBtn.classList.toggle("active", !nextHidden);
+    els.entityNoteEditor.hidden = false;
+    els.entityNoteBtn.classList.add("active");
+    renderEntityScoreRow(entity);
     els.entityNoteInput.value = entity.note || "";
-    if (!nextHidden) {
-      positionEntityPopover(state.activePopoverTarget);
-      els.entityNoteInput.focus();
-    }
+    positionEntityPopover(state.activePopoverTarget);
+    els.entityNoteInput.focus();
   }
 
   function handleEntityNoteInput(event) {
@@ -1128,11 +1128,45 @@
     saveDraft();
     renderRecordList();
     if (state.activePopoverTarget) {
-      state.activePopoverTarget.classList.toggle("has-note", Boolean(entity.note.trim()));
+      state.activePopoverTarget.classList.toggle("has-note", Boolean(entity.note.trim() || entity.score));
+    }
+  }
+
+  function renderEntityScoreRow(entity) {
+    const score = String(entity?.score || "");
+    els.entityScoreRow.innerHTML = ENTITY_SCORE_OPTIONS
+      .map(([value, label]) => {
+        const active = score === value ? " active" : "";
+        return `<button type="button" class="entity-score-btn ${value}${active}" data-entity-score="${value}" role="radio" aria-checked="${active ? "true" : "false"}">${label}</button>`;
+      })
+      .join("");
+  }
+
+  function handleEntityScoreClick(event) {
+    const button = event.target.closest("[data-entity-score]");
+    if (!button) return;
+    event.stopPropagation();
+    const entity = getActiveEntity();
+    if (!entity) return;
+    const score = button.dataset.entityScore;
+    entity.score = score;
+    saveDraft();
+    renderEntityScoreRow(entity);
+    renderRecordList();
+    if (state.activePopoverTarget) {
+      state.activePopoverTarget.classList.toggle("has-note", Boolean((entity.note || "").trim() || entity.score));
     }
   }
 
   function handleDocumentClick(event) {
+    if (
+      !els.selectionPopover.hidden &&
+      !els.selectionPopover.contains(event.target) &&
+      !els.answerView.contains(event.target)
+    ) {
+      clearPendingSelection();
+    }
+
     if (
       els.entityPopover.hidden ||
       els.entityPopover.contains(event.target) ||
@@ -1171,6 +1205,7 @@
       end: offsets.end,
       text: offsets.text
     };
+    state.pendingSelectionRect = getSelectionPopoverRect(range);
     updateSelectionUi();
   }
 
@@ -1197,6 +1232,7 @@
       source: "manual",
       status: "pending",
       reason: "",
+      score: "",
       note: "",
       count: 1,
       positions: [
@@ -1322,16 +1358,58 @@
 
   function clearPendingSelection() {
     state.pendingSelection = null;
+    state.pendingSelectionRect = null;
     updateSelectionUi();
   }
 
   function updateSelectionUi() {
-    if (!els.addManualEntityBtn || !els.selectionHint) return;
+    if (!els.addManualEntityBtn || !els.selectionHint || !els.selectionPopover) return;
     const selection = state.pendingSelection;
-    els.addManualEntityBtn.disabled = !selection;
     els.selectionHint.textContent = selection
       ? `已选中：${selection.text}`
-      : "选中原文中的词后，可添加为更适合的实体词";
+      : "选中原文中的词后，可添加为实体词";
+    if (selection && state.pendingSelectionRect) {
+      els.addManualEntityBtn.disabled = false;
+      positionSelectionPopover(state.pendingSelectionRect);
+      els.selectionPopover.hidden = false;
+    } else {
+      els.addManualEntityBtn.disabled = true;
+      els.selectionPopover.hidden = true;
+    }
+  }
+
+  function getSelectionPopoverRect(range) {
+    const rects = Array.from(range.getClientRects()).filter((rect) => rect.width || rect.height);
+    const rect = rects[rects.length - 1] || range.getBoundingClientRect();
+    if (!rect || (!rect.width && !rect.height)) return null;
+    return {
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+      width: rect.width,
+      height: rect.height
+    };
+  }
+
+  function positionSelectionPopover(rect) {
+    const popover = els.selectionPopover;
+    popover.style.left = "0px";
+    popover.style.top = "0px";
+    popover.hidden = false;
+    const width = popover.offsetWidth || 116;
+    const height = popover.offsetHeight || 40;
+    const margin = 10;
+    const left = Math.min(
+      Math.max(rect.left + rect.width / 2 - width / 2, margin),
+      window.innerWidth - width - margin
+    );
+    const preferredTop = rect.bottom + 8;
+    const top = preferredTop + height <= window.innerHeight - margin
+      ? preferredTop
+      : Math.max(rect.top - height - 8, margin);
+    popover.style.left = `${left}px`;
+    popover.style.top = `${top}px`;
   }
 
   function handleKeyboard(event) {
@@ -1353,7 +1431,7 @@
     if (!next) return;
     hideEntityPopover();
     state.currentRecordId = next.id;
-    state.selectedEntityId = next.entities[0]?.id || null;
+    state.selectedEntityId = null;
     clearPendingSelection();
     render();
   }
@@ -1372,6 +1450,7 @@
       "算法标注实体词",
       "人工补充实体词",
       "人工补充位置",
+      "实体词打标",
       "实体词备注",
       "来源位置"
     ];
@@ -1383,6 +1462,7 @@
       row.algorithmEntities,
       row.manualEntities,
       row.manualPositions,
+      row.entityScores,
       row.entityNotes,
       row.sourceCell
     ])];
@@ -1420,6 +1500,7 @@
       const algorithmEntities = record.entities.filter((entity) => (entity.source || "algorithm") === "algorithm");
       const manualEntities = record.entities.filter((entity) => entity.source === "manual");
       const notedEntities = record.entities.filter((entity) => (entity.note || "").trim());
+      const scoredEntities = record.entities.filter((entity) => entity.score);
       return {
         query: record.query,
         answerText: record.answerText,
@@ -1429,6 +1510,7 @@
         algorithmEntities: formatEntityList(algorithmEntities),
         manualEntities: formatEntityList(manualEntities),
         manualPositions: formatEntityPositions(manualEntities),
+        entityScores: formatEntityScores(scoredEntities),
         entityNotes: formatEntityNotes(notedEntities),
         sourceCell: `${record.sheetName}!${record.cellRef}`
       };
@@ -1439,7 +1521,7 @@
     return Boolean(
       record.answerScore ||
       (record.recordNote || "").trim() ||
-      record.entities.some((entity) => entity.source === "manual" || (entity.note || "").trim())
+      record.entities.some((entity) => entity.source === "manual" || entity.score || (entity.note || "").trim())
     );
   }
 
@@ -1458,6 +1540,13 @@
   function formatEntityNotes(entities) {
     return entities
       .map((entity) => `${entity.text}:${(entity.note || "").trim()}`)
+      .filter(Boolean)
+      .join("、");
+  }
+
+  function formatEntityScores(entities) {
+    return entities
+      .map((entity) => `${entity.text}:${ENTITY_SCORE_LABEL[entity.score] || entity.score}`)
       .filter(Boolean)
       .join("、");
   }
@@ -1485,6 +1574,15 @@
     if (number <= 2) return "bad";
     if (number <= 4) return "pass";
     return "excellent";
+  }
+
+  function normalizeEntityScore(value) {
+    if (!value) return "";
+    if (value === "bad" || value === "pass" || value === "excellent") return value;
+    if (value === "good" || value === "好" || value === "差") return "bad";
+    if (value === "合格") return "pass";
+    if (value === "优秀") return "excellent";
+    return "";
   }
 
   function setBusy(isBusy) {

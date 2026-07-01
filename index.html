@@ -94,8 +94,7 @@
               <div class="section-title answer-title">
                 <span>正文内容</span>
                 <div class="selection-actions">
-                  <span id="selectionHint">选中原文中的词后，可添加为更适合的实体词</span>
-                  <button id="addManualEntityBtn" class="button soft" type="button" disabled>添加划线实体词</button>
+                  <span id="selectionHint">选中原文中的词后，可添加为实体词</span>
                 </div>
               </div>
               <div id="answerView" class="answer-view"></div>
@@ -111,10 +110,16 @@
         <button id="entitySearchBtn" class="entity-action-btn" type="button">去搜索</button>
         <button id="entityNoteBtn" class="entity-action-btn" type="button">备注</button>
       </div>
-      <label id="entityNoteEditor" class="entity-note-editor" hidden>
+      <div id="entityNoteEditor" class="entity-note-editor" hidden>
+        <span>实体词打标</span>
+        <div id="entityScoreRow" class="entity-score-row" role="radiogroup" aria-label="实体词打标"></div>
         <span>实体词备注</span>
         <textarea id="entityNoteInput" class="textarea" placeholder="给这个实体词单独写备注"></textarea>
-      </label>
+      </div>
+    </div>
+
+    <div id="selectionPopover" class="selection-popover" hidden>
+      <button id="addManualEntityBtn" class="entity-action-btn" type="button">添加实体词</button>
     </div>
 
     <script src="./app.js"></script>
